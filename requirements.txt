@@ -1,0 +1,15 @@
+torch==2.3.1+cu118
+torchvision==0.18.1+cu118
+torchaudio==2.3.1+cu118
+
+numpy
+scipy
+opencv-python
+scikit-image
+imageio
+Pillow
+tqdm
+matplotlib
+einops
+timm
+thop
