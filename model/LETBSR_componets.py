@@ -343,47 +343,6 @@ class BottleBlock(nn.Module):
         return x
 
 
-class TexRB_new_two_ablation(nn.Module):
-    def __init__(self, dim, num_heads, reso=64, split_size=[2,4],shift_size=[1,2], expansion_factor=4., qkv_bias=False, qk_scale=None, drop=0.,
-                 attn_drop=0., drop_path=0., act_layer=nn.GELU, norm_layer=nn.LayerNorm, rg_idx=0, b_idx=0):
-        super().__init__()
-
-        self.norm1 = norm_layer(dim)
-
-        if b_idx % 2 == 0:
-            self.attn = Adaptive_Spatial_Attention_and_cnnChannel(
-                dim, num_heads=num_heads, reso=reso, split_size=split_size, shift_size=shift_size, qkv_bias=qkv_bias, qk_scale=qk_scale,
-                drop=drop, attn_drop=attn_drop, rg_idx=rg_idx, b_idx=b_idx
-            )
-        else:
-            self.attn = Adaptive_Channel_Attention_and_cnnSpatial(
-                dim, num_heads=num_heads, qkv_bias=qkv_bias, qk_scale=qk_scale, attn_drop=attn_drop,
-                proj_drop=drop
-            )
-        self.drop_path = DropPath(drop_path) if drop_path > 0. else nn.Identity()
-
-        ffn_hidden_dim = int(dim * expansion_factor)
-        self.ffn = SGFN(in_features=dim, hidden_features=ffn_hidden_dim, out_features=dim, act_layer=act_layer)
-        self.norm2 = norm_layer(dim)
-
-        self.refine = RefineBlock(128, 128, 8)
-
-    def forward(self, x, x_size, cdp):
-        """
-        Input: x: (B, H*W, C), x_size: (H, W)
-        Output: x: (B, H*W, C)
-        """
-        H, W = x_size
-        x = rearrange(x, "b (h w) c -> b c h w", h=H, w=W)
-        x = self.refine(x, cdp)
-        x = rearrange(x, "b c h w -> b (h w) c")
-
-        x = x + self.drop_path(self.attn(self.norm1(x), H, W))
-        x = x + self.drop_path(self.ffn(self.norm2(x), H, W))
-
-        return x
-
-
 class ResidualGroup(nn.Module):
     """ ResidualGroup
     Args:
@@ -521,64 +480,4 @@ class Bottleneck(nn.Module):
         return x
 
 
-class AblationBottleneck(nn.Module):
-    def __init__(self,
-                img_size=64,
-                embed_dim=128,
-                split_size=(8, 32),
-                depth=(4, 4, 4),
-                num_heads=(8, 8, 8),
-                expansion_factor=4.,
-                qkv_bias=True,
-                qk_scale=None,
-                drop_rate=0.,
-                attn_drop_rate=0.,
-                drop_path_rate=0.1,
-                act_layer=nn.GELU,
-                norm_layer=nn.LayerNorm,
-                use_chk=False,
-                ):
-
-        super().__init__()
-
-        self.num_layers = len(depth)
-        heads = num_heads
-        self.norm1 = nn.LayerNorm(embed_dim)
-
-        dpr = [x.item() for x in torch.linspace(0, drop_path_rate, np.sum(depth))]  # stochastic depth decay rule
-
-        self.layers = nn.ModuleList()
-        for i in range(self.num_layers):
-            layer = ResidualGroup(
-                dim=embed_dim,
-                num_heads=heads[i],
-                reso=img_size,
-                split_size=split_size,
-                expansion_factor=expansion_factor,
-                qkv_bias=qkv_bias,
-                qk_scale=qk_scale,
-                drop=drop_rate,
-                attn_drop=attn_drop_rate,
-                drop_paths=dpr[sum(depth[:i]):sum(depth[:i + 1])],
-                act_layer=act_layer,
-                norm_layer=norm_layer,
-                depth=depth[i],
-                use_chk=use_chk,
-                rg_idx=i)
-            self.layers.append(layer)
-
-        self.norm2 = nn.LayerNorm(embed_dim)
-
-    def forward(self, x, cdp):
-        h = x
-        B, C, H, W = x.shape
-        x_shape = (H, W)
-        x = rearrange(x, "b c h w -> b (h w) c")
-        x = self.norm1(x)
-        for blk in self.layers:
-            x = blk(x, x_shape, cdp)
-        x = self.norm2(x)
-        x = rearrange(x, "b (h w) c -> b c h w", h=H, w=W)
-        x = x + h
-        return x
 
